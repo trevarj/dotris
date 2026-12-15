@@ -1,296 +1,316 @@
-#include <curses.h>
 #include <string.h>
 
 #include "dotris.h"
 
-#define MVPRINTW(Y, X, STR) mvprintw(Y, X, "%s", STR)
-#define I_TETR              " ⡇"
-#define J_TETR              " ⣰"
-#define L_TETR              "⢰⡀"
-#define O_TETR              "⠰⠆"
-#define S_TETR              "⢀⡤"
-#define T_TETR              "⠠⡤"
-#define Z_TETR              "⢤⡀"
+#define LOCK_RESETS 15
 
-static const char *TITLE            = "⣼⢠⡄⢤⠄⡤⢠⢀⡤";
-/* static const char *LVL = "⣆⢆⢶⡀"; */
-/* static const char *LN = "⣆⢰⢴"; */
-static const char *TETRIMINO_DOTS[] = {I_TETR, J_TETR, L_TETR, O_TETR, S_TETR, T_TETR, Z_TETR};
-/*
- * Imagine each character as an 8 bit binary number
- * where the bits are as follows:
- * 0 3
- * 1 4
- * 2 5
- * 6 7
- *
- * The 8 bit number is then the index into this array
- */
-static const char  DOTS[][4]        = {
-    " ", "⠁", "⠂", "⠃", "⠄", "⠅", "⠆", "⠇", "⠈", "⠉", "⠊", "⠋", "⠌", "⠍", "⠎", "⠏", "⠐", "⠑", "⠒",
-    "⠓", "⠔", "⠕", "⠖", "⠗", "⠘", "⠙", "⠚", "⠛", "⠜", "⠝", "⠞", "⠟", "⠠", "⠡", "⠢", "⠣", "⠤", "⠥",
-    "⠦", "⠧", "⠨", "⠩", "⠪", "⠫", "⠬", "⠭", "⠮", "⠯", "⠰", "⠱", "⠲", "⠳", "⠴", "⠵", "⠶", "⠷", "⠸",
-    "⠹", "⠺", "⠻", "⠼", "⠽", "⠾", "⠿", "⡀", "⡁", "⡂", "⡃", "⡄", "⡅", "⡆", "⡇", "⡈", "⡉", "⡊", "⡋",
-    "⡌", "⡍", "⡎", "⡏", "⡐", "⡑", "⡒", "⡓", "⡔", "⡕", "⡖", "⡗", "⡘", "⡙", "⡚", "⡛", "⡜", "⡝", "⡞",
-    "⡟", "⡠", "⡡", "⡢", "⡣", "⡤", "⡥", "⡦", "⡧", "⡨", "⡩", "⡪", "⡫", "⡬", "⡭", "⡮", "⡯", "⡰", "⡱",
-    "⡲", "⡳", "⡴", "⡵", "⡶", "⡷", "⡸", "⡹", "⡺", "⡻", "⡼", "⡽", "⡾", "⡿", "⢀", "⢁", "⢂", "⢃", "⢄",
-    "⢅", "⢆", "⢇", "⢈", "⢉", "⢊", "⢋", "⢌", "⢍", "⢎", "⢏", "⢐", "⢑", "⢒", "⢓", "⢔", "⢕", "⢖", "⢗",
-    "⢘", "⢙", "⢚", "⢛", "⢜", "⢝", "⢞", "⢟", "⢠", "⢡", "⢢", "⢣", "⢤", "⢥", "⢦", "⢧", "⢨", "⢩", "⢪",
-    "⢫", "⢬", "⢭", "⢮", "⢯", "⢰", "⢱", "⢲", "⢳", "⢴", "⢵", "⢶", "⢷", "⢸", "⢹", "⢺", "⢻", "⢼", "⢽",
-    "⢾", "⢿", "⣀", "⣁", "⣂", "⣃", "⣄", "⣅", "⣆", "⣇", "⣈", "⣉", "⣊", "⣋", "⣌", "⣍", "⣎", "⣏", "⣐",
-    "⣑", "⣒", "⣓", "⣔", "⣕", "⣖", "⣗", "⣘", "⣙", "⣚", "⣛", "⣜", "⣝", "⣞", "⣟", "⣠", "⣡", "⣢", "⣣",
-    "⣤", "⣥", "⣦", "⣧", "⣨", "⣩", "⣪", "⣫", "⣬", "⣭", "⣮", "⣯", "⣰", "⣱", "⣲", "⣳", "⣴", "⣵", "⣶",
-    "⣷", "⣸", "⣹", "⣺", "⣻", "⣼", "⣽", "⣾", "⣿",
-};
-
-static const uint8_t ALPHA[][4][4] = {
-    {{1, 1, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}, {1, 0, 1, 0}},
-    {{1, 1, 1, 0}, {1, 1, 0, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {1, 1, 1, 0}},
-    {{1, 1, 0, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {1, 1, 0, 0}, {1, 1, 0, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {1, 1, 1, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}},
-    {{1, 1, 1, 0}, {1, 0, 0, 0}, {1, 1, 1, 0}, {1, 1, 1, 0}},
-    {{1, 0, 1, 0}, {1, 1, 1, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}},
-    {{0, 1, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}},
-    {{1, 1, 1, 0}, {0, 0, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}},
-    {{1, 0, 1, 0}, {1, 1, 0, 0}, {1, 1, 0, 0}, {1, 0, 1, 0}},
-    {{1, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {1, 1, 1, 0}},
-    {{1, 0, 1, 0}, {1, 1, 1, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}},
-    {{1, 0, 1, 0}, {1, 1, 1, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}},
-    {{1, 1, 1, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}, {1, 0, 0, 0}},
-    {{1, 1, 1, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 1}},
-    {{1, 1, 1, 0}, {1, 0, 1, 0}, {1, 1, 0, 0}, {1, 0, 1, 0}},
-    {{1, 1, 1, 0}, {1, 0, 0, 0}, {0, 1, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}},
-    {{1, 0, 1, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}},
-    {{1, 0, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}, {0, 1, 0, 0}},
-    {{1, 0, 1, 0}, {1, 1, 1, 0}, {1, 1, 1, 0}, {1, 1, 1, 0}},
-    {{1, 0, 1, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {1, 0, 1, 0}},
-    {{1, 0, 1, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}},
-    {{1, 1, 1, 0}, {0, 0, 1, 0}, {0, 1, 0, 0}, {1, 1, 1, 0}},
-};
-
-static const uint8_t NUMERIC[][4][4] = {
-    {{1, 1, 1, 0}, {1, 0, 1, 0}, {1, 0, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {0, 0, 1, 0}, {0, 1, 0, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {0, 1, 1, 0}, {0, 1, 1, 0}, {1, 1, 1, 0}},
-    {{1, 0, 1, 0}, {1, 1, 1, 0}, {0, 0, 1, 0}, {0, 0, 1, 0}},
-    {{1, 1, 1, 0}, {1, 1, 0, 0}, {0, 0, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {1, 0, 0, 0}, {1, 1, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {0, 0, 1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}},
-    {{1, 1, 1, 0}, {1, 1, 1, 0}, {1, 1, 1, 0}, {1, 1, 1, 0}},
-    {{1, 1, 1, 0}, {1, 1, 1, 0}, {0, 0, 1, 0}, {1, 1, 1, 0}},
-};
-
-DotChar dotmap_to_dotchar(const uint8_t (*dotmap)[4]) {
-    int  c1, c2, x_off = 0;
-    int *c = &c1;
-    for (int i = 0; i < 2; i++) {
-        *c = (dotmap[3][1 + x_off] << 7) | (dotmap[3][0 + x_off] << 6) |
-             (dotmap[2][1 + x_off] << 5) | (dotmap[1][1 + x_off] << 4) |
-             (dotmap[0][1 + x_off] << 3) | (dotmap[2][0 + x_off] << 2) |
-             (dotmap[1][0 + x_off] << 1) | (dotmap[0][0 + x_off]);
-        c     = &c2;
-        x_off = 2;
-    }
-    return ((DotChar){.c1 = DOTS[c1], .c2 = DOTS[c2]});
+static uint32_t random_index(uint32_t *rng, uint32_t count) {
+    uint32_t limit = UINT32_MAX - UINT32_MAX % count;
+    do {
+        *rng ^= *rng << 13;
+        *rng ^= *rng >> 17;
+        *rng ^= *rng << 5;
+    } while (*rng > limit);
+    return *rng % count;
 }
 
-DotChar char_to_dotchar(int i) {
-    const uint8_t(*dotmap)[4];
-    if (i >= 48 && i <= 57) {
-        dotmap = NUMERIC[i - 48];
-    } else if (i >= 65 && i <= 90) {
-        dotmap = ALPHA[i - 65];
-    } else {
-        // unsupported
-        return ((DotChar){.c1 = DOTS[0], .c2 = DOTS[0]});
+static TetriminoType draw_piece(Game *g) {
+    if (!g->bag_left) {
+        for (int i = 0; i < TETRIMINO_CNT; ++i)
+            g->bag[i] = (TetriminoType)i;
+        g->bag_left = TETRIMINO_CNT;
     }
-    return dotmap_to_dotchar(dotmap);
+    int i = random_index(&g->rng, g->bag_left);
+    TetriminoType type = g->bag[i];
+    g->bag[i] = g->bag[--g->bag_left];
+    return type;
 }
 
-uint8_t GRID[GRID_HEIGHT][GRID_WIDTH]; // The 10 x 22 gameboard
+static TetriminoType take_next(Game *g) {
+    TetriminoType type = g->next[0];
+    for (int i = 1; i < NEXT_COUNT; ++i)
+        g->next[i - 1] = g->next[i];
+    g->next[NEXT_COUNT - 1] = draw_piece(g);
+    return type;
+}
 
-void    print_grid(void) {
-#ifndef DEBUG
-#else
-    for (int y = 0; y < GRID_HEIGHT; y++) {
-        for (int x = 0; x < GRID_WIDTH; x++) {
-            mvprintw(y, 20 + x, "%d", GRID[y][x]);
+static int gravity_ms(int level) {
+    static const int intervals[] = {1000, 800, 640, 510, 410, 330, 260, 210, 170, 130, 100, 80, 65, 50};
+    int count = sizeof(intervals) / sizeof(intervals[0]);
+    return intervals[level < count ? level - 1 : count - 1];
+}
+
+static bool fits(const Game *g, TetriminoState state, int x, int y) {
+    const uint8_t (*cells)[4] = (*g->active.states)[state];
+    for (int dy = 0; dy < 4; ++dy) {
+        for (int dx = 0; dx < 4; ++dx) {
+            if (!cells[dy][dx])
+                continue;
+            if (x + dx < 0 || x + dx >= GRID_WIDTH || y + dy < 0 || y + dy >= GRID_HEIGHT ||
+                g->board[y + dy][x + dx])
+                return false;
         }
     }
-#endif
+    return true;
 }
 
-static void draw_box(int start_y, int start_x, int end_y, int end_x) {
-    MVPRINTW(start_y, start_x, GRID_BORDER_TOP_LEFT);
-    for (int x = start_x + 1; x < end_x; x++)
-        MVPRINTW(start_y, x, GRID_BORDER_HORIZONTAL);
-    MVPRINTW(start_y, end_x, GRID_BORDER_TOP_RIGHT);
+int game_ghost_y(const Game *g) {
+    const Tetrimino *t = &g->active;
+    int y = t->y;
+    while (fits(g, t->state, t->x, y + 1))
+        ++y;
+    return y;
+}
 
-    for (int y = start_y + 1; y < end_y; y++) {
-        MVPRINTW(y, start_x, GRID_BORDER_VERTICAL);
-        MVPRINTW(y, end_x, GRID_BORDER_VERTICAL);
+static void moved(Game *g) {
+    const Tetrimino *t = &g->active;
+    bool was_grounded = g->grounded;
+    g->grounded = !fits(g, t->state, t->x, t->y + 1);
+    if (!was_grounded && !g->grounded)
+        return;
+    if (g->lock_resets < LOCK_RESETS) {
+        g->lock_at = g->now_ms + LOCK_DELAY_MS;
+        if (was_grounded)
+            ++g->lock_resets;
+    } else if (g->lock_at < g->now_ms) {
+        g->lock_at = g->now_ms;
     }
-
-    MVPRINTW(end_y, start_x, GRID_BORDER_BOT_LEFT);
-    for (int x = start_x + 1; x < end_x; x++)
-        MVPRINTW(end_y, x, GRID_BORDER_HORIZONTAL);
-    MVPRINTW(end_y, end_x, GRID_BORDER_BOT_RIGHT);
-}
-
-void grid_draw_border(void) {
-    draw_box(GRID_BORDER_START_Y, GRID_BORDER_START_X, GRID_BORDER_END_Y, GRID_BORDER_END_X);
-    MVPRINTW(GRID_BORDER_START_Y - 1, GRID_BORDER_START_X - 1, TITLE);
-}
-
-// Draws the grid and imposes the tetrimino onto it temporarily
-void grid_draw(Tetrimino *t) {
-    // Add current piece to grid
-    grid_write_tetrimino(t);
-
-    int x = 0, y = GRID_HIDDEN_ROWS;
-    for (int row = GRID_START_Y; row <= GRID_END_Y; row++) {
-        for (int col = GRID_START_X; col <= GRID_END_X; col++) {
-            int index = (GRID[y + 3][x + 1] << 7) | (GRID[y + 3][x] << 6) |
-                        (GRID[y + 2][x + 1] << 5) | (GRID[y + 1][x + 1] << 4) |
-                        (GRID[y][x + 1] << 3) | (GRID[y + 2][x] << 2) | (GRID[y + 1][x] << 1) |
-                        (GRID[y][x]);
-            MVPRINTW(row, col, DOTS[index]);
-            x += CELL_WIDTH;
-        }
-        x = 0;
-        y += CELL_HEIGHT;
-    }
-    print_grid();
-    // Remove current piece from grid
-    grid_remove_tetrimino(t);
-}
-
-void draw_held_tetrimino(int type) {
-    const char **s;
-    const char  *blank = "  ";
-    if (type >= 0) {
-        s = &TETRIMINO_DOTS[type];
-    } else {
-        s = &blank;
-    }
-    MVPRINTW(GRID_BORDER_START_Y + 1, GRID_BORDER_END_X + 1, *s);
-}
-
-void draw_hud(int score, int level, int lines_left, int lines_per_level) {
-    mvprintw(GRID_BORDER_END_Y - 3, GRID_BORDER_END_X + 1, "PTS: %d", score);
-    mvprintw(GRID_BORDER_END_Y - 2, GRID_BORDER_END_X + 1, "LVL: %d", level);
-    mvprintw(GRID_BORDER_END_Y - 1, GRID_BORDER_END_X + 1, "%d/%d", lines_per_level - lines_left,
-             lines_per_level);
-}
-
-// Checks if the given tetrimino state and position (x,y) can be placed on the GRID
-int is_valid_transformation(const uint8_t (*state)[4][4], int x, int y) {
-    for (int i = 0; i < 4; i++) {
-        int rel_y = y + i;
-        for (int j = 0; j < 4; j++) {
-            int rel_x = x + j;
-            if ((*state)[i][j]) {
-                if (rel_x < 0 || rel_y < 0 || rel_x >= GRID_WIDTH || rel_y >= GRID_HEIGHT ||
-                    GRID[rel_y][rel_x]) {
-                    return 0;
-                }
-            }
-        }
-    }
-    return 1;
-}
-
-// Locks Tetrimino into GRID
-inline void grid_write_tetrimino(Tetrimino *t) {
-    for (int i = 0; i < 4; i++) {
-        for (int j = 0; j < 4; j++) {
-            int y2 = t->y + j, x2 = t->x + i;
-            if (y2 >= 0 && x2 >= 0 && y2 < GRID_HEIGHT && x2 < GRID_WIDTH)
-                GRID[t->y + j][t->x + i] |= (*t->states)[t->state][j][i];
-        }
+    if (!g->grounded) {
+        g->fall_at = g->now_ms + gravity_ms(g->level);
+        if (g->lock_resets == LOCK_RESETS && g->fall_at > g->lock_at)
+            g->fall_at = g->lock_at;
     }
 }
 
-TetriminoMoveResult grid_move_tetrimino(Tetrimino *t, TetriminoMoveDirection d) {
-    int                 temp_x = t->x, temp_y = t->y;
-    TetriminoMoveResult res = MOVE_SUCCESS;
-    switch (d) {
-    case MOVE_LEFT:
-        temp_x -= 1;
-        res    = MOVE_HIT_SIDE;
-        break;
-    case MOVE_RIGHT:
-        temp_x += 1;
-        res    = MOVE_HIT_SIDE;
-        break;
-    case MOVE_DOWN:
-        temp_y += 1;
-        res    = MOVE_HIT_BOTTOM;
-        break;
+static void spawn(Game *g, TetriminoType type) {
+    g->active = tetrimino_create(type);
+    g->has_active = fits(g, g->active.state, g->active.x, g->active.y);
+    if (!g->has_active) {
+        g->status = GAME_TOP_OUT;
+        return;
     }
-    if (is_valid_transformation(&(*t->states)[t->state], temp_x, temp_y)) {
-        t->x = temp_x;
-        t->y = temp_y;
-        return MOVE_SUCCESS;
-    }
-    return res;
+    g->fall_at = g->now_ms + gravity_ms(g->level);
+    g->lock_resets = 0;
+    g->grounded = false;
+    moved(g);
 }
 
-// Alters the state of the tetrimino if possible. Rotates clockwise.
-void grid_rotate_tetrimino(Tetrimino *t) {
-    TetriminoState n = tetrimino_next_state(t->state);
-    if (is_valid_transformation(&(*t->states)[n], t->x, t->y)) {
-        t->state = n;
+static void seed_garbage(Game *g) {
+    uint32_t rng = g->rng * UINT32_C(0x85ebca6b);
+    int upper_hole = random_index(&rng, GRID_WIDTH);
+    int lower_hole = random_index(&rng, GRID_WIDTH - 1);
+    lower_hole += lower_hole >= upper_hole;
+    for (int y = GRID_HEIGHT - DAILY_DIG_ROWS; y < GRID_HEIGHT; ++y) {
+        memset(g->board[y], GARBAGE_TILE, sizeof(g->board[y]));
+        int hole = y < GRID_HEIGHT - DAILY_DIG_ROWS / 2 ? upper_hole : lower_hole;
+        g->board[y][hole] = 0;
+        g->dig_mask |= UINT32_C(1) << y;
+    }
+    g->dig_remaining = DAILY_DIG_ROWS;
+}
+
+void game_start(Game *g, GameMode mode, uint32_t seed) {
+    *g = (Game){
+        .mode = mode,
+        .status = GAME_PLAYING,
+        .level = 1,
+        .held = -1,
+        .impact_at = -1,
+        .clear_at = -1,
+        .rng = seed ? seed : UINT32_C(0x9e3779b9),
+    };
+    if (mode == GAME_DAILY_DIG)
+        seed_garbage(g);
+    for (int i = 0; i < NEXT_COUNT; ++i)
+        g->next[i] = draw_piece(g);
+    spawn(g, take_next(g));
+}
+
+static bool try_move(Game *g, TetriminoState state, int x, int y) {
+    if (!fits(g, state, x, y))
+        return false;
+    g->active.state = state;
+    g->active.x = x;
+    g->active.y = y;
+    moved(g);
+    return true;
+}
+
+typedef struct Kick {
+    int8_t x, y;
+} Kick;
+
+static void rotate(Game *g, int direction) {
+    static const Kick cw[4][5] = {
+        {{0, 0}, {-1, 0}, {-1, -1}, {0, 2}, {-1, 2}},
+        {{0, 0}, {1, 0}, {1, 1}, {0, -2}, {1, -2}},
+        {{0, 0}, {1, 0}, {1, -1}, {0, 2}, {1, 2}},
+        {{0, 0}, {-1, 0}, {-1, 1}, {0, -2}, {-1, -2}},
+    };
+    static const Kick cw_i[4][5] = {
+        {{0, 0}, {-2, 0}, {1, 0}, {-2, 1}, {1, -2}},
+        {{0, 0}, {-1, 0}, {2, 0}, {-1, -2}, {2, 1}},
+        {{0, 0}, {2, 0}, {-1, 0}, {2, -1}, {-1, 2}},
+        {{0, 0}, {1, 0}, {-2, 0}, {1, 2}, {-2, -1}},
+    };
+    const Tetrimino *t = &g->active;
+    TetriminoState next = (t->state + 4 + direction) % 4;
+    int from = direction > 0 ? t->state : next;
+    const Kick *kicks = t->type == I ? cw_i[from] : cw[from];
+    for (int i = 0; i < 5; ++i) {
+        if (try_move(g, next, t->x + direction * kicks[i].x, t->y + direction * kicks[i].y))
+            return;
     }
 }
 
-// Hard drop and return rows covered
-int grid_drop_tetrimino(Tetrimino *t) {
-    TetriminoMoveResult res  = MOVE_SUCCESS;
-    int                 rows = 0;
-    while (res != MOVE_HIT_BOTTOM) {
-        res = grid_move_tetrimino(t, MOVE_DOWN);
-        rows++;
+static void finish_clear(Game *g) {
+    int dest = GRID_HEIGHT;
+    uint32_t dig_mask = 0;
+    for (int y = GRID_HEIGHT - 1; y >= 0; --y) {
+        uint32_t row = UINT32_C(1) << y;
+        if (g->clear_mask & row)
+            continue;
+        if (--dest != y)
+            memcpy(g->board[dest], g->board[y], sizeof(g->board[y]));
+        if (g->dig_mask & row)
+            dig_mask |= UINT32_C(1) << dest;
     }
-    return rows;
+    memset(g->board, 0, dest * sizeof(g->board[0]));
+    g->dig_mask = dig_mask;
+    g->clear_mask = 0;
+    if (g->status == GAME_PLAYING)
+        spawn(g, take_next(g));
 }
 
-// Removes Tetrimino from GRID
-inline void grid_remove_tetrimino(Tetrimino *t) {
-    for (int i = 0; i < 4; i++) {
-        for (int j = 0; j < 4; j++) {
-            int y2 = t->y + j, x2 = t->x + i;
-            if (y2 >= 0 && x2 >= 0 && y2 < GRID_HEIGHT && x2 < GRID_WIDTH)
-                GRID[t->y + j][t->x + i] ^= (*t->states)[t->state][j][i];
-        }
+static bool is_perfect_clear(const Game *g) {
+    static const uint8_t empty[GRID_WIDTH];
+    for (int y = 0; y < GRID_HEIGHT; ++y) {
+        if (!(g->clear_mask & (UINT32_C(1) << y)) &&
+            memcmp(g->board[y], empty, sizeof(empty)))
+            return false;
     }
+    return true;
 }
 
-int grid_clear_lines(void) {
+static void score_clear(Game *g, int count) {
+    static const int base[] = {0, 40, 100, 300, 1200};
+    g->back_to_back = count == 4 && g->last_clear == 4;
+    g->last_clear = count;
+    g->clear_at = g->now_ms;
+    g->perfect_clear = is_perfect_clear(g);
+    g->perfect_clears += g->perfect_clear;
+    g->score += (base[count] + 50LL * g->combo + (g->back_to_back ? 600 : 0) +
+                 (g->perfect_clear ? PERFECT_CLEAR_BONUS : 0)) * g->level;
+    ++g->combo;
+    g->lines += count;
+    g->level = 1 + g->lines / LINES_PER_LEVEL;
+    if ((g->mode == GAME_SPRINT && g->lines >= SPRINT_LINES) ||
+        (g->mode == GAME_DAILY_DIG && !g->dig_remaining))
+        g->status = GAME_WON;
+}
+
+static void lock_piece(Game *g, int drop_rows, bool effects) {
+    const Tetrimino *t = &g->active;
+    g->impact = *t;
+    g->impact_at = g->now_ms;
+    g->hard_drop_rows = drop_rows;
+    g->has_active = false;
+    g->hold_used = false;
     int cleared = 0;
-    for (int i = GRID_HEIGHT - 1; i >= GRID_HIDDEN_ROWS; i--) {
-        int clear = 1;
-        for (int j = 0; j < GRID_WIDTH; j++) {
-            if (!GRID[i][j]) {
-                clear = 0;
-                break;
+    bool visible = false;
+    for (int dy = 0; dy < 4; ++dy) {
+        int y = t->y + dy;
+        bool occupied = false;
+        for (int dx = 0; dx < 4; ++dx) {
+            if ((*t->states)[t->state][dy][dx]) {
+                g->board[y][t->x + dx] = t->type + 1;
+                occupied = true;
             }
         }
-        if (clear) {
-            for (int y = i; y >= GRID_HIDDEN_ROWS; y--) {
-                for (int x = 0; x < GRID_WIDTH; x++)
-                    GRID[y][x] = GRID[y - 1][x];
+        if (!occupied)
+            continue;
+        if (y >= GRID_HIDDEN_ROWS)
+            visible = true;
+        if (!memchr(g->board[y], 0, sizeof(g->board[y]))) {
+            uint32_t row = UINT32_C(1) << y;
+            g->clear_mask |= row;
+            if (g->dig_mask & row) {
+                g->dig_mask &= ~row;
+                --g->dig_remaining;
             }
-            cleared++;
-            i++;
+            ++cleared;
         }
     }
-    return cleared;
+    if (cleared) {
+        score_clear(g, cleared);
+        if (!effects || g->status == GAME_WON)
+            finish_clear(g);
+    } else {
+        g->combo = 0;
+        if (!visible)
+            g->status = GAME_TOP_OUT;
+        else
+            spawn(g, take_next(g));
+    }
 }
 
-void grid_clear_all(void) { memset(GRID, 0, sizeof(GRID)); }
+void game_tick(Game *g, int64_t now_ms, bool effects) {
+    while (g->status == GAME_PLAYING) {
+        int64_t event = g->grounded ? g->lock_at : g->fall_at;
+        if (g->clear_mask)
+            event = effects ? g->clear_at + CLEAR_DELAY_MS : g->now_ms;
+        if (event > now_ms) {
+            g->now_ms = now_ms;
+            return;
+        }
+        g->now_ms = event;
+        if (g->clear_mask) {
+            finish_clear(g);
+        } else if (g->grounded) {
+            lock_piece(g, 0, effects);
+        } else {
+            ++g->active.y;
+            g->fall_at = event + gravity_ms(g->level);
+            moved(g);
+        }
+    }
+}
+
+void game_action(Game *g, GameAction action, bool effects) {
+    if (!g->has_active)
+        return;
+    Tetrimino *t = &g->active;
+    switch (action) {
+    case GAME_LEFT:
+    case GAME_RIGHT:
+        try_move(g, t->state, t->x + (action == GAME_LEFT ? -1 : 1), t->y);
+        break;
+    case GAME_SOFT_DROP:
+        if (!g->grounded) {
+            ++t->y;
+            ++g->score;
+            moved(g);
+        }
+        break;
+    case GAME_HARD_DROP: {
+        int y = game_ghost_y(g);
+        int rows = y - t->y;
+        t->y = y;
+        g->score += 2 * rows;
+        lock_piece(g, rows, effects);
+        break;
+    }
+    case GAME_CW:
+    case GAME_CCW:
+        rotate(g, action == GAME_CW ? 1 : -1);
+        break;
+    case GAME_HOLD:
+        if (!g->hold_used) {
+            TetriminoType replacement = g->held < 0 ? take_next(g) : (TetriminoType)g->held;
+            g->held = t->type;
+            g->hold_used = true;
+            spawn(g, replacement);
+        }
+        break;
+    }
+}

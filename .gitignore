@@ -1,6 +1,7 @@
 .cache
+.direnv/
 **/*.o
 dotris
 dotris.6.gz
-test
+grid_test
 compile_commands.json

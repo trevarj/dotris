@@ -1,185 +1,263 @@
+#include <locale.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-#include <curses.h>
-#include <locale.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include <wchar.h>
+
+#include <curses.h>
 
 #include "dotris.h"
+#include "records.h"
+#include "ui.h"
 
-#define KEY_SPACE          ' '
-#define KEY_C              'c'
-#define KEY_Q              'q'
-#define LINES_PER_LEVEL    10
-#define STARTING_FREQ_SECS 1500
-#define NONE_HELD          -1
-#define RESTORED_HELD      -2
+#define ESCAPE 27
+#define CTRL_C 3
 
-void setup(bool *draw_hud) {
-    setlocale(LC_ALL, "");
-    initscr();
-    int x, y;
-    getmaxyx(stdscr, y, x);
-    if (x < GRID_BORDER_END_X + 2 || y < GRID_BORDER_END_Y + 1) {
-        printf("Screen must be at least %d wide and %d high.\nYours is %d by %d.\n",
-               GRID_BORDER_END_X + 2, GRID_BORDER_END_Y + 1, x, y);
-        endwin();
-        exit(EXIT_FAILURE);
-    } else if (x < GRID_BORDER_END_X + 6) {
-        *draw_hud = false;
+static int64_t monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static uint32_t utc_day(void) {
+    time_t now = time(NULL);
+    struct tm utc;
+    if (!gmtime_r(&now, &utc))
+        return 19700101;
+    return (uint32_t)(utc.tm_year + 1900) * 10000u + (uint32_t)(utc.tm_mon + 1) * 100u +
+           (uint32_t)utc.tm_mday;
+}
+
+static bool is_enter(int key) {
+    return key == '\n' || key == '\r' || key == KEY_ENTER;
+}
+
+static void usage(FILE *out) {
+    fputs("Usage: dotris [--mono] [--no-effects] [--sound]\n"
+          "       dotris -h | --help | -v | --version\n\n"
+          "  --mono        Disable graphics and color\n"
+          "  --no-effects  Start with reduced motion\n"
+          "  --sound       Enable the terminal bell for clears and results\n\n"
+          "The 5x5-cell board uses one dot per block. Direct Kitty sessions use\n"
+          "per-dot color when graphics support is confirmed; otherwise the\n"
+          "board uses grayscale Braille. No terminal configuration is changed.\n"
+          "Play Marathon, 40-line Sprint, or the UTC-seeded Daily Dig.\n",
+          out);
+}
+
+static void play_key(Game *game, int key, bool effects) {
+    GameAction action;
+    switch (key) {
+    case KEY_LEFT:
+    case 'a':
+        action = GAME_LEFT;
+        break;
+    case KEY_RIGHT:
+    case 'd':
+        action = GAME_RIGHT;
+        break;
+    case KEY_DOWN:
+    case 's':
+        action = GAME_SOFT_DROP;
+        break;
+    case KEY_UP:
+    case 'w':
+    case 'x':
+        action = GAME_CW;
+        break;
+    case 'z':
+        action = GAME_CCW;
+        break;
+    case 'c':
+        action = GAME_HOLD;
+        break;
+    case ' ':
+        action = GAME_HARD_DROP;
+        break;
+    default:
+        return;
     }
-    raw();                // Line buffering disabled
-    halfdelay(1);         // 1/10th of a second delay on getch
-    curs_set(0);          // Hide the cursor
-    keypad(stdscr, true); // We get F1, F2 etc..
-    noecho();             // Don't echo() while we do getch
-    time_t t;
-    srand((unsigned)time(&t)); // seed the RNG
+    game_action(game, action, effects);
 }
 
-// Based on BPS scoring system
-// https://tetris.wiki/Tetris_(BPS)
-int calculate_points(int cleared, int drop_rows, int level) {
-    int points = 0;
-    switch (cleared) {
-    case 1:
-        points = 40;
-        break;
-    case 2:
-        points = 100;
-        break;
-    case 3:
-        points = 300;
-        break;
-    case 4:
-        points = 1200;
-        break;
+static UiScreen play_outcome(const Game *game, Records *records, int previous_lines, bool sound,
+                             uint32_t daily_day) {
+    bool finished = game->status != GAME_PLAYING;
+    if (sound && (finished || game->lines > previous_lines)) {
+        fputc('\a', stdout);
+        fflush(stdout);
     }
-    points *= level;
-    if (cleared > 0) {
-        points += drop_rows;
+    if (finished) {
+        records_update(records, game, daily_day);
+        return UI_RESULT;
     }
-    return points;
+    return UI_PLAY;
 }
 
-void level_up(int *level, int64_t *freq) {
-    *freq *= .6;
-    (*level)++;
-}
+static void run_game(bool mono, bool effects, bool sound, Game *game, Records *records) {
+    bool     started = false, ghost = true, first_frame = true;
+    UiScreen screen = UI_MENU, help_from = UI_MENU;
+    GameMode selected = GAME_MARATHON;
+    int64_t  playing_ms = 0, last_ms = monotonic_ms(), day_check_at = last_ms + 1000;
+    uint32_t seed = (uint32_t)time(NULL) ^ (uint32_t)last_ms ^ ((uint32_t)getpid() << 16);
+    uint32_t daily_day = utc_day();
 
-void level_down(int *level, int64_t *freq) {
-    *freq /= .6;
-    (*level)--;
-}
+    ui_init(mono);
+    for (;;) {
+        bool fits = ui_fits();
+        if (screen == UI_MENU && last_ms >= day_check_at) {
+            daily_day = utc_day();
+            day_check_at = last_ms + 1000;
+        }
+        UiView view = {
+            .game = started ? game : NULL, .screen = screen, .selected = selected,
+            .best_score = records->best_score, .best_sprint_ms = records->best_sprint_ms,
+            .best_dig_ms = daily_day == records->best_dig_day ? records->best_dig_ms : 0,
+            .daily_day = daily_day, .ghost = ghost, .effects = effects, .wall_ms = last_ms,
+        };
+        ui_draw(&view);
+        if (fits && first_frame) {
+            first_frame = false;
+            if (ui_prepare_graphics())
+                ui_draw(&view);
+        }
+        timeout(!fits ? -1 : screen == UI_PLAY ? (effects ? 33 : 50) : effects ? 50 :
+                (screen == UI_MENU && selected == GAME_DAILY_DIG ? 1000 : -1));
+        int     key = getch();
+        int64_t now = monotonic_ms();
+        int64_t elapsed = now - last_ms;
+        last_ms = now;
 
-void change_level(int direction, int *level, int64_t *freq, int *lines_left, int *score,
-                  bool can_draw_hud) {
-    if (direction)
-        level_up(level, freq);
-    else
-        level_down(level, freq);
-    *lines_left = LINES_PER_LEVEL;
-    grid_clear_all();
-    if (can_draw_hud)
-        draw_hud(*score, *level, *lines_left, LINES_PER_LEVEL);
+        if (key == 'q' || key == 'Q' || key == CTRL_C)
+            break;
+        if (key >= 'A' && key <= 'Z')
+            key += 'a' - 'A';
+        bool fits_now = key == KEY_RESIZE ? ui_fits() : fits;
+        if (screen == UI_PLAY && fits && fits_now) {
+            int previous_lines = game->lines;
+            playing_ms += elapsed;
+            game_tick(game, playing_ms, effects);
+            screen = play_outcome(game, records, previous_lines, sound, daily_day);
+            if (screen == UI_RESULT)
+                continue;
+        }
+        if (key == 'e') {
+            effects = !effects;
+            continue;
+        }
+        if (key == 'g') {
+            ghost = !ghost;
+            continue;
+        }
+        if (screen == UI_HELP) {
+            if (key == '?' || key == ESCAPE || is_enter(key))
+                screen = help_from;
+            continue;
+        }
+        if (key == '?') {
+            help_from = screen;
+            screen    = UI_HELP;
+            continue;
+        }
+        if (screen == UI_PLAY) {
+            if (key == 'p' || key == ESCAPE) {
+                screen = UI_PAUSE;
+            } else if (fits_now) {
+                int previous_lines = game->lines;
+                play_key(game, key, effects);
+                screen = play_outcome(game, records, previous_lines, sound, daily_day);
+            }
+            continue;
+        }
+        bool forward = key == KEY_RIGHT || key == KEY_DOWN || key == 'd' || key == 's';
+        bool backward = key == KEY_LEFT || key == KEY_UP || key == 'a' || key == 'w';
+        if (screen == UI_MENU && (forward || backward)) {
+            selected = (selected + (forward ? 1 : GAME_MODE_COUNT - 1)) % GAME_MODE_COUNT;
+        } else if (screen == UI_PAUSE && (key == 'p' || key == ESCAPE || is_enter(key))) {
+            screen = UI_PLAY;
+        } else if ((screen == UI_MENU && is_enter(key)) ||
+                   ((screen == UI_PAUSE || screen == UI_RESULT) && key == 'r')) {
+            if (fits_now) {
+                if (started)
+                    records_update(records, game, daily_day);
+                ui_prepare_graphics();
+                if (screen == UI_MENU)
+                    daily_day = utc_day();
+                uint32_t run_seed = selected == GAME_DAILY_DIG ? daily_day :
+                    (seed += UINT32_C(0x9e3779b9));
+                game_start(game, selected, run_seed);
+                started    = true;
+                playing_ms = 0;
+                last_ms    = monotonic_ms();
+                screen     = UI_PLAY;
+            }
+        } else if ((screen == UI_PAUSE || screen == UI_RESULT) && (key == 'm' || key == ESCAPE)) {
+            records_update(records, game, daily_day);
+            started = false;
+            day_check_at = 0;
+            screen = UI_MENU;
+        }
+    }
+
+    if (started)
+        records_update(records, game, daily_day);
 }
 
 int main(int argc, char *argv[]) {
-    bool    quit = false, can_draw_hud = true;
-    int64_t tick_freq = STARTING_FREQ_SECS, ticker = 0;
-    int held_piece = NONE_HELD, input, lines_left = LINES_PER_LEVEL, score = 0, total_cleared = 0,
-        level = 1;
-
-    if (argc > 1 && strcmp(argv[1], "-v") == 0) {
-        printf("dotris %s\n", VERSION);
-        exit(0);
+    bool mono = false, effects = true, sound = false;
+    for (int i = 1; i < argc; ++i) {
+        const char *arg = argv[i];
+        if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
+            usage(stdout);
+            return EXIT_SUCCESS;
+        }
+        if (!strcmp(arg, "-v") || !strcmp(arg, "--version")) {
+            puts("dotris " VERSION);
+            return EXIT_SUCCESS;
+        }
+        if (!strcmp(arg, "--mono")) {
+            mono = true;
+        } else if (!strcmp(arg, "--no-effects")) {
+            effects = false;
+        } else if (!strcmp(arg, "--sound")) {
+            sound = true;
+        } else {
+            fprintf(stderr, "dotris: unknown option: %s\n", arg);
+            usage(stderr);
+            return EXIT_FAILURE;
+        }
     }
 
-    setup(&can_draw_hud);
-    grid_draw_border();
-    if (can_draw_hud)
-        draw_hud(score, level, lines_left, LINES_PER_LEVEL);
-
-    Tetrimino t = tetrimino_create_random();
-
-    while (!quit) {
-        TetriminoMoveResult move_res  = MOVE_SUCCESS;
-        int                 drop_rows = 0;
-        struct timespec     now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        int64_t now_ms = now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
-
-        if (now_ms - ticker >= tick_freq) {
-            ticker   = now_ms;
-            move_res = grid_move_tetrimino(&t, MOVE_DOWN);
-        }
-        if (move_res == MOVE_HIT_BOTTOM && t.y <= 0) {
-            printf("Game Over! ");
-            break;
-        }
-
-        input = getch();
-        switch (input) {
-        case KEY_LEFT:
-            grid_move_tetrimino(&t, MOVE_LEFT);
-            break;
-        case KEY_RIGHT:
-            grid_move_tetrimino(&t, MOVE_RIGHT);
-            break;
-        case KEY_DOWN:
-            grid_move_tetrimino(&t, MOVE_DOWN);
-            break;
-        case KEY_UP:
-            grid_rotate_tetrimino(&t);
-            break;
-        case KEY_SPACE:
-            drop_rows = grid_drop_tetrimino(&t);
-            move_res  = MOVE_HIT_BOTTOM;
-            break;
-        case KEY_C:
-            if (held_piece >= 0) {
-                t          = tetrimino_create((TetriminoType)held_piece);
-                held_piece = RESTORED_HELD;
-            } else if (held_piece == NONE_HELD) {
-                held_piece = (int)t.type;
-                t          = tetrimino_create_random();
-            }
-            break;
-        case KEY_PPAGE:
-            if (level < 100)
-                change_level(1, &level, &tick_freq, &lines_left, &score, can_draw_hud);
-            break;
-        case KEY_NPAGE:
-            if (level > 1) {
-                change_level(0, &level, &tick_freq, &lines_left, &score, can_draw_hud);
-            }
-            break;
-        case KEY_Q:
-            quit = true;
-            break;
-        }
-
-        if (move_res == MOVE_HIT_BOTTOM) {
-            grid_write_tetrimino(&t);
-            int cleared = grid_clear_lines();
-            if (cleared) {
-                total_cleared += cleared;
-                lines_left    -= cleared;
-                score         += calculate_points(cleared, drop_rows, level);
-                if (lines_left <= 0)
-                    change_level(1, &level, &tick_freq, &lines_left, &score, can_draw_hud);
-            }
-            if (held_piece == RESTORED_HELD)
-                held_piece = NONE_HELD;
-            t = tetrimino_create_random();
-        }
-
-        grid_draw(&t);
-        draw_held_tetrimino(held_piece);
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+        fputs("dotris: an interactive terminal is required\n", stderr);
+        return EXIT_FAILURE;
     }
+    if (!setlocale(LC_ALL, "") || wcwidth(L'⣿') != 1) {
+        fputs("dotris: a UTF-8 locale with Braille support is required\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    SCREEN *terminal = newterm(NULL, stdout, stdin);
+    if (!terminal) {
+        fputs("dotris: could not initialize the terminal (check TERM)\n", stderr);
+        return EXIT_FAILURE;
+    }
+    raw();
+    noecho();
+    keypad(stdscr, true);
+    curs_set(0);
+    set_escdelay(25);
+
+    Game    game    = {0};
+    Records records = records_load();
+    run_game(mono, effects, sound, &game, &records);
+    ui_end();
     endwin();
-
-    printf("You scored %d and cleared %d lines!\n", score, total_cleared);
-    return 0;
+    delscreen(terminal);
+    free(records.path);
+    return EXIT_SUCCESS;
 }

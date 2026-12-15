@@ -3,51 +3,126 @@
 .Os
 .Sh NAME
 .Nm dotris
-.Nd "a Tetris clone using ncurses and braille characters"
+.Nd "a terminal Tetris clone with one dot per block"
 .Sh SYNOPSIS
 .Nm
-.Op Fl v
+.Op Fl -mono
+.Op Fl -no-effects
+.Op Fl -sound
+.Nm
+.Fl v | Fl -version
+.Nm
+.Fl h | Fl -help
 .Sh DESCRIPTION
 .Nm
-is a Tetris clone that is playable within a terminal and uses Braille characters
-to render the pieces.
-.Ss SCORING
-The scoring system is based on the BPS version of Tetris. 
-When you clear one, two, three or four (tetris) lines at once you will earn 40,
-100, 300, 1200 points, respectively.
-If the piece used to clear was hard dropped you get one
-point per row added to the base amount.
-Each level acts as a multiplier, for
-example, on level two, clearing one line is worth 80 points.
-.Ss LEVELS
-After every 10 lines cleared, the speed of the falling tetrimino increases by
-40% and the current state of the grid is cleared so you have a fresh start per
-level.
-.Sh ENVIRONMENT
-.Nm
-is best played in a terminal emulator that renders Braille characters
-programmatically instead of relying on the font so that the pieces are evenly
-spaced.
-It is also more comfortable to play while the terminal is zoomed.
-Example terminals that do this are
-.Xr st 1 (with box draw patches) and
-.Xr kitty 1 .
-.Sh CONTROLS
-.Bl -tag -width 10n
-.It Left
-Move tetrimino left
-.It Right
-Move tetrimino right
-.It Up
-Rotate tetrimino clockwise
-.It Down
-Soft drop (move down)
-.It Spacebar
-Hard drop
-.It C
-Hold/Restore tetrimino
-.It Q
-Quit game
+is a Tetris clone that is playable within a terminal.
+.Ss Modes
+In Marathon, aim for a high score before topping out.
+In Sprint, aim to clear 40 lines as quickly as possible.
+In Daily Dig, aim to clear all eight original garbage rows as quickly as possible.
+The starting board and shuffled piece bags are the same for everyone on a
+given UTC date.
+Restarting retries the same challenge, even after UTC midnight;
+return to the menu to get the new day's challenge.
+Only the latest recorded date's best Daily Dig time is kept locally.
+.Ss Pieces
+Pieces come from shuffled bags containing one of each of the seven shapes.
+The preview shows the next three pieces, and the ghost shows where the current
+piece would land.
+You can place a piece on hold or swap it for the piece already held, but
+cannot hold again until the current piece locks.
+.Ss Scoring and levels
+Clearing one, two, three, or four lines at once awards 40, 100, 300, or
+1200 base points respectively.
+Add 50 points for each previous clearing piece in the current combo and
+600 for a back-to-back tetris.
+A perfect clear leaves the entire board empty and adds 2,000 points on top
+of any combo and back-to-back bonuses.
+Multiply the total by the level before the clear.
+A piece that clears no lines ends the combo but does not break the
+back-to-back streak; clearing one to three lines breaks it.
+Soft drops award one point per row; hard drops award two, even without a line clear.
+Every 10 lines, the level increases and pieces fall faster without wiping the board.
+.Sh OPTIONS
+.Bl -tag -width "--no-effects"
+.It Fl -mono
+Disable graphics and color.
+.It Fl -no-effects
+Disable animations and the line-clear delay while keeping Kitty artwork static.
+.It Fl -sound
+Enable the terminal bell for line clears and run results.
+Clearing several lines at once or making the winning clear rings once.
+Sound is off by default, follows the terminal's bell settings, and works
+independently of visual effects.
+.It Fl v , Fl -version
+Print the version and exit.
+.It Fl h , Fl -help
+Print command-line help and exit.
 .El
+.Sh CONTROLS
+.Bl -tag -width "Spacebar"
+.It Left , Up , Ic a , Ic w
+Select the previous mode in the menu, wrapping at the first mode.
+.It Right , Down , Ic d , Ic s
+Select the next mode in the menu, wrapping at the last mode.
+.It Enter
+Start, resume, or return from help.
+.It Left , Ic a
+Move left.
+.It Right , Ic d
+Move right.
+.It Up , Ic w , Ic x
+Rotate clockwise.
+.It Ic z
+Rotate counterclockwise.
+.It Down , Ic s
+Soft drop.
+.It Spacebar
+Hard drop.
+.It Ic c
+Hold or swap a piece.
+.It Ic p
+Pause or resume.
+.It Esc
+Go back or pause.
+.It Ic ?
+Open help.
+.It Ic r , Ic m
+Restart or return to the menu from pause or results.
+.It Ic g , Ic e
+Toggle the ghost piece or visual effects, respectively.
+.It Ic q
+Quit.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width XDG_STATE_HOME
+.It Ev XDG_STATE_HOME
+Base directory for local records.
+Defaults to
+.Pa $HOME/.local/state .
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa $XDG_STATE_HOME/dotris/records
+Local Marathon high score, best Sprint time, and best Daily Dig time for
+the latest recorded UTC date.
+.El
+.Sh DISPLAY
+The board is always 5 by 5 terminal cells, with one dot per block.
+In a direct Kitty session, per-dot color graphics and animated artwork,
+including the menu marquee and intermissions, are enabled automatically
+once the terminal confirms support.
+A four-line clear sends a spark shower over the screen.
+Other terminals and terminal multiplexers use the text interface with
+grayscale Braille for the board and previews.
+No terminal configuration changes are needed.
+.Pp
+The game needs at least 9 columns and 8 rows.
+If the terminal is too small to play, enlarge the window or zoom out.
+If there is room, zoom in for more comfortable play.
+.Pp
+If the dots are unevenly spaced, try a font with well-spaced Braille
+characters such as Terminus, Cozette, or Spleen, or use a terminal that
+draws Braille patterns itself, such as Kitty.
 .Sh AUTHORS
 .An Trevor Arjeski Aq Mt tmarjeski@gmail.com

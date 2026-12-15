@@ -1,32 +1,22 @@
 #ifndef DOTRIS_H
 #define DOTRIS_H
+
+#include <stdbool.h>
 #include <stdint.h>
 
-#define VERSION                "1.0.0"
-
-#define CELL_WIDTH             2 // number of columns in braille char
-#define CELL_HEIGHT            4 // number of rows in braille char
-
-#define CELLS_X                5
-#define CELLS_Y                5
-#define GRID_BORDER_START_X    1
-#define GRID_BORDER_START_Y    1
-#define GRID_BORDER_END_X      (GRID_BORDER_START_X + CELLS_X + 1)
-#define GRID_BORDER_END_Y      (GRID_BORDER_START_Y + CELLS_Y + 1)
-#define GRID_BORDER_HORIZONTAL "─"
-#define GRID_BORDER_VERTICAL   "│"
-#define GRID_BORDER_TOP_LEFT   "┌"
-#define GRID_BORDER_BOT_LEFT   "└"
-#define GRID_BORDER_TOP_RIGHT  "┐"
-#define GRID_BORDER_BOT_RIGHT  "┘"
-#define GRID_START_X           (GRID_BORDER_START_X + 1)
-#define GRID_START_Y           (GRID_BORDER_START_Y + 1)
-#define GRID_END_X             (GRID_BORDER_END_X - 1)
-#define GRID_END_Y             (GRID_BORDER_END_Y - 1)
-
-#define GRID_HIDDEN_ROWS       2 // hidden rows to spawn pieces
-#define GRID_WIDTH             (CELLS_X * CELL_WIDTH)
-#define GRID_HEIGHT            ((CELLS_Y * CELL_HEIGHT) + GRID_HIDDEN_ROWS) // 22 rows high
+#define VERSION           "1.0.0"
+#define GRID_WIDTH        10
+#define GRID_HIDDEN_ROWS  2
+#define GRID_VISIBLE_ROWS 20
+#define GRID_HEIGHT       (GRID_HIDDEN_ROWS + GRID_VISIBLE_ROWS)
+#define NEXT_COUNT        3
+#define SPRINT_LINES      40
+#define DAILY_DIG_ROWS    8
+#define GARBAGE_TILE      (TETRIMINO_CNT + 1)
+#define PERFECT_CLEAR_BONUS 2000
+#define LINES_PER_LEVEL   10
+#define CLEAR_DELAY_MS    180
+#define LOCK_DELAY_MS     500
 
 typedef enum TetriminoType { I, J, L, O, S, T, Z, TETRIMINO_CNT } TetriminoType;
 
@@ -37,51 +27,51 @@ typedef enum TetriminoState {
     FOURTH_STATE,
 } TetriminoState;
 
-typedef enum Direction { MOVE_LEFT, MOVE_RIGHT, MOVE_DOWN } TetriminoMoveDirection;
-
-typedef enum MoveResult {
-    // Moved successfully
-    MOVE_SUCCESS,
-    // Couldn't move horizontally
-    MOVE_HIT_SIDE,
-    // Failed vertically and should be locked into GRID
-    MOVE_HIT_BOTTOM,
-} TetriminoMoveResult;
-
 typedef struct Tetrimino {
-    enum TetriminoType  type;
-    // index into the current coordinates/rotation
-    enum TetriminoState state;
-    // pointer to list of states
+    TetriminoType type;
+    TetriminoState state;
     const uint8_t (*states)[4][4][4];
-    // current position in grid, x is the column and y is the row
     int x, y;
 } Tetrimino;
 
-Tetrimino           tetrimino_create(TetriminoType type);
-TetriminoState      tetrimino_next_state(TetriminoState state);
-Tetrimino           tetrimino_create_random(void);
+typedef enum GameMode { GAME_MARATHON, GAME_SPRINT, GAME_DAILY_DIG, GAME_MODE_COUNT } GameMode;
+typedef enum GameStatus { GAME_PLAYING, GAME_TOP_OUT, GAME_WON } GameStatus;
+typedef enum GameAction {
+    GAME_LEFT,
+    GAME_RIGHT,
+    GAME_SOFT_DROP,
+    GAME_HARD_DROP,
+    GAME_CW,
+    GAME_CCW,
+    GAME_HOLD,
+} GameAction;
 
-void                grid_draw_border(void);
-void                grid_draw(Tetrimino *t);
-void                draw_held_tetrimino(int type);
-void                draw_hud(int score, int level, int lines_left, int lines_per_level);
+typedef struct Game {
+    uint8_t board[GRID_HEIGHT][GRID_WIDTH];
+    Tetrimino active, impact;
+    TetriminoType next[NEXT_COUNT];
+    int held;
+    bool has_active, hold_used;
+    GameMode mode;
+    GameStatus status;
+    int64_t score, now_ms, impact_at, clear_at;
+    int level, lines, combo, last_clear, hard_drop_rows;
+    bool back_to_back, perfect_clear;
+    int perfect_clears, dig_remaining;
+    uint32_t clear_mask, dig_mask;
 
-TetriminoMoveResult grid_move_tetrimino(Tetrimino *t, TetriminoMoveDirection d);
-void                grid_rotate_tetrimino(Tetrimino *t);
-int                 grid_drop_tetrimino(Tetrimino *t);
-void                grid_write_tetrimino(Tetrimino *t);
-void                grid_remove_tetrimino(Tetrimino *t);
+    uint32_t rng;
+    TetriminoType bag[TETRIMINO_CNT];
+    int bag_left;
+    int64_t fall_at, lock_at;
+    int lock_resets;
+    bool grounded;
+} Game;
 
-int                 grid_clear_lines(void);
-void                grid_clear_all(void);
+Tetrimino tetrimino_create(TetriminoType type);
+void game_start(Game *g, GameMode mode, uint32_t seed);
+void game_tick(Game *g, int64_t now_ms, bool effects);
+void game_action(Game *g, GameAction action, bool effects);
+int game_ghost_y(const Game *g);
 
-typedef struct DotChar {
-    const char *c1;
-    const char *c2;
-} DotChar;
-
-DotChar dotmap_to_dotchar(const uint8_t (*dotmap)[4]);
-DotChar char_to_dotchar(int a);
-
-#endif // !DOTRIS_H
+#endif
